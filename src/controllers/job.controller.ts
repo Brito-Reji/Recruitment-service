@@ -22,6 +22,11 @@ export class JobController {
     });
   }
 
+  async list(recruiterId: string, query: unknown, res: Response): Promise<void> {
+    const result = await this.service.listOwnedJobs(recruiterId, query);
+    sendSuccess(res, HTTP_STATUS.OK, 'Jobs retrieved successfully', result);
+  }
+
   async update(recruiterId: string, id: string, fields: unknown, res: Response): Promise<void> {
     const job = await this.service.update(recruiterId, id, fields);
     sendSuccess(res, HTTP_STATUS.OK, 'Job updated successfully', job);

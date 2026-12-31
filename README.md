@@ -78,3 +78,11 @@ Send `GET /jobs/:jobId` with an Identity recruiter access token. An active recru
 A successful request returns `200` with `success`, `message`, and `data`. The `data` object includes `id`, `recruiterId`, `status`, `createdAt`, and `updatedAt`. It returns `responsibilities`, `requiredSkills`, `preferredSkills`, and `educationalQualifications` as separate string arrays. Missing lists default to `[]`. The response includes `title`, `description`, `minExperience`, and `maxExperience` when set.
 
 The API returns `400` for a malformed ID, `401` for missing or invalid credentials, `403` for accounts without active recruiter access, `404` for a missing job or a job owned by another recruiter, and `503` when Identity verification is unavailable.
+
+## List recruiter jobs
+
+Send `GET /jobs?status=DRAFT&search=developer&page=1&limit=10` with an Identity recruiter access token. Results and counts include only jobs owned by the authenticated recruiter.
+
+All query parameters are optional. Filter by `DRAFT`, `PUBLISHED`, `UNPUBLISHED`, or `CLOSED`. Search matches a literal title substring, ignoring case and surrounding whitespace. A blank search applies no title filter. Pages start at 1 and the default page size is 10, with a maximum of 100. Invalid or unknown parameters return 400.
+
+The standard success response contains `data.jobs` and `data.pagination`. Jobs are ordered by creation date, newest first, with descending ID breaking ties. Each summary contains `id`, `status`, `createdAt`, `updatedAt`, and `title` when set. Pagination contains `page`, `limit`, `total`, and `totalPages`. A page beyond the last match returns an empty array with the same filtered totals. With no matches, both totals are zero.

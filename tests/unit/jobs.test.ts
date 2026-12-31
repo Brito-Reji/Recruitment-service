@@ -9,6 +9,29 @@ import {
 } from '../../src/db/jobs';
 import { JobService } from '../../src/services/job.service';
 
+it('validates list queries before fetching and uses the repository total', async () => {
+  const recruiterId = randomUUID();
+  const listOwned = vi.fn(async () => ({ jobs: [], total: 11 }));
+  const service = new JobService({
+    insert: vi.fn(),
+    findOwned: vi.fn(),
+    listOwned,
+    update: vi.fn(),
+  });
+
+  for (const query of [{ page: '1.5' }, { limit: '101' }, { status: ['DRAFT'] }, { recruiterId }]) {
+    await expect(service.listOwnedJobs(recruiterId, query)).rejects.toMatchObject({
+      name: 'ZodError',
+    });
+  }
+  expect(listOwned).not.toHaveBeenCalled();
+  await expect(service.listOwnedJobs(recruiterId, { search: ' Developer ' })).resolves.toEqual({
+    jobs: [],
+    pagination: { page: 1, limit: 10, total: 11, totalPages: 2 },
+  });
+  expect(listOwned).toHaveBeenCalledWith(recruiterId, { search: 'Developer', page: 1, limit: 10 });
+});
+
 it('loads jobs only within the authenticated recruiter scope', async () => {
   const recruiterId = randomUUID();
   const id = new ObjectId().toHexString();
@@ -17,7 +40,7 @@ it('loads jobs only within the authenticated recruiter scope', async () => {
     jobId === id && owner === recruiterId ? job : null,
   );
   const update = vi.fn();
-  const service = new JobService({ insert: vi.fn(), findOwned, update });
+  const service = new JobService({ insert: vi.fn(), findOwned, listOwned: vi.fn(), update });
 
   await expect(service.getOwnedJob(recruiterId, 'malformed')).rejects.toMatchObject({
     statusCode: 400,
@@ -25,9 +48,9 @@ it('loads jobs only within the authenticated recruiter scope', async () => {
   expect(findOwned).not.toHaveBeenCalled();
   await expect(service.getOwnedJob(recruiterId, id)).resolves.toEqual(job);
   const notFound = { statusCode: 404, message: 'Job not found' };
-  await expect(service.getOwnedJob(recruiterId, new ObjectId().toHexString())).rejects.toMatchObject(
-    notFound,
-  );
+  await expect(
+    service.getOwnedJob(recruiterId, new ObjectId().toHexString()),
+  ).rejects.toMatchObject(notFound);
   await expect(service.getOwnedJob(randomUUID(), id)).rejects.toMatchObject(notFound);
   await expect(service.update(randomUUID(), id, { status: 'PUBLISHED' })).rejects.toMatchObject(
     notFound,

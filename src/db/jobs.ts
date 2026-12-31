@@ -3,6 +3,17 @@ import { z } from 'zod';
 
 export const JOB_STATUSES = ['DRAFT', 'PUBLISHED', 'UNPUBLISHED', 'CLOSED'] as const;
 
+const positiveIntegerQuery = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(1));
+
+export const jobListQuery = z.strictObject({
+  status: z.enum(JOB_STATUSES).optional(),
+  search: z.string().trim().optional(),
+  page: positiveIntegerQuery.default(1),
+  limit: positiveIntegerQuery.pipe(z.int().max(100)).default(10),
+});
+
+export type JobListQuery = z.infer<typeof jobListQuery>;
+
 const list = z.array(z.string()).optional();
 const skills = z
   .array(z.string().transform((skill) => skill.trim().replace(/\s+/g, ' ')))

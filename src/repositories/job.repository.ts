@@ -1,11 +1,16 @@
-import { ObjectId, type Collection, type WithId } from 'mongodb';
-import { jobUpdate, type Job, type JobFields } from '../db/jobs';
+import { ObjectId, type Collection, type Filter, type WithId } from 'mongodb';
+import { jobUpdate, type Job, type JobFields, type JobListQuery } from '../db/jobs';
 
 export type SavedJob = Job & { id: string };
+export type JobSummary = Pick<SavedJob, 'id' | 'title' | 'status' | 'createdAt' | 'updatedAt'>;
 
 export interface IJobRepository {
   insert(draft: Job): Promise<SavedJob>;
   findOwned(id: string, recruiterId: string): Promise<SavedJob | null>;
+  listOwned(
+    recruiterId: string,
+    query: JobListQuery,
+  ): Promise<{ jobs: JobSummary[]; total: number }>;
   update(current: SavedJob, fields: JobFields): Promise<SavedJob | null>;
 }
 
@@ -25,6 +30,31 @@ export class JobRepository implements IJobRepository {
 
   async findOwned(id: string, recruiterId: string): Promise<SavedJob | null> {
     return toSavedJob(await this.jobs.findOne({ _id: new ObjectId(id), recruiterId }));
+  }
+
+  async listOwned(recruiterId: string, { status, search, page, limit }: JobListQuery) {
+    const filter: Filter<Job> = { recruiterId };
+    if (status) filter.status = status;
+    if (search) {
+      filter.title = { $regex: search.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&'), $options: 'i' };
+    }
+    const total = await this.jobs.countDocuments(filter);
+    if (page > Math.ceil(total / limit)) return { jobs: [], total };
+
+    const jobs = await this.jobs
+      .find(filter)
+      .sort({ createdAt: -1, _id: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .project<WithId<Omit<JobSummary, 'id'>>>({
+        title: 1,
+        status: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .map(({ _id, ...fields }) => ({ ...fields, id: _id.toHexString() }))
+      .toArray();
+    return { jobs, total };
   }
 
   async update(current: SavedJob, fields: JobFields): Promise<SavedJob | null> {

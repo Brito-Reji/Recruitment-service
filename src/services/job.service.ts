@@ -1,11 +1,17 @@
 import { ERROR_CODES, HTTP_STATUS } from '../constants/index';
-import { createJobDraft, jobPatch, validateJobEdit } from '../db/jobs';
+import { createJobDraft, jobListQuery, jobPatch, validateJobEdit } from '../db/jobs';
 import { AppError } from '../errors/app.error';
-import type { IJobRepository, SavedJob } from '../repositories/job.repository';
+import type { IJobRepository, JobSummary, SavedJob } from '../repositories/job.repository';
+
+interface JobPage {
+  jobs: JobSummary[];
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+}
 
 export interface IJobService {
   createDraft(recruiterId: string, fields: unknown): Promise<SavedJob>;
   getOwnedJob(recruiterId: string, id: string): Promise<SavedJob>;
+  listOwnedJobs(recruiterId: string, query: unknown): Promise<JobPage>;
   update(recruiterId: string, id: string, fields: unknown): Promise<SavedJob>;
 }
 
@@ -23,6 +29,13 @@ export class JobService implements IJobService {
     const current = await this.jobs.findOwned(id, recruiterId);
     if (!current) throw AppError.notFound('Job not found');
     return current;
+  }
+
+  async listOwnedJobs(recruiterId: string, query: unknown): Promise<JobPage> {
+    const filters = jobListQuery.parse(query);
+    const { page, limit } = filters;
+    const { jobs, total } = await this.jobs.listOwned(recruiterId, filters);
+    return { jobs, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }
 
   async update(recruiterId: string, id: string, fields: unknown): Promise<SavedJob> {

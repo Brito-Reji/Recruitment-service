@@ -379,6 +379,7 @@ test('returns structured job details only to the owning recruiter', async ({ req
             insert: async () => {
               throw new Error('Unexpected insert');
             },
+            listOwned: async () => ({ jobs: [], total: 0 }),
             findOwned: async (id, owner) => {
               lookups++;
               return jobs.find((job) => job.id === id && job.recruiterId === owner) ?? null;
@@ -444,7 +445,105 @@ test('returns structured job details only to the owning recruiter', async ({ req
   }
 });
 
-test('returns 500 when draft persistence fails', async ({ request }) => {
+test('lists and counts only owned jobs with stable pagination', async ({ request }) => {
+  const uri = process.env.TEST_MONGODB_URI;
+  test.skip(!uri, 'Set TEST_MONGODB_URI to run MongoDB integration tests');
+  const client = new MongoClient(uri!);
+  const db = client.db('jobs_test_' + randomUUID());
+  const recruiterId = randomUUID();
+  const otherRecruiterId = randomUUID();
+  const identity = createIdentityStub(recruiterId, otherRecruiterId);
+  let app: Server | undefined;
+  try {
+    const collection = await setupJobs(db);
+    const createdAt = new Date('2026-01-01T00:00:00Z');
+    const first = new ObjectId();
+    const second = new ObjectId();
+    const published = new ObjectId();
+    const untitled = new ObjectId();
+    const base = { recruiterId, status: 'DRAFT', createdAt, updatedAt: createdAt } as const;
+    await collection.insertMany([
+      { ...base, _id: first, title: 'Backend Developer (API)', description: 'Build APIs' },
+      { ...base, _id: second, title: 'Senior Developer (API)' },
+      { ...base, _id: published, title: 'Developer (API)', status: 'PUBLISHED' },
+      { ...base, _id: untitled, createdAt: new Date('2026-01-02T00:00:00Z') },
+      { ...base, recruiterId: otherRecruiterId, title: 'Developer (API)' },
+      { ...base, recruiterId: otherRecruiterId, title: 'Developer', status: 'PUBLISHED' },
+    ]);
+    const verifyRecruiter = createIdentityClient(await listen(identity));
+    app = createServer(
+      createApp(createContainer({ verifyRecruiter, jobs: new JobRepository(collection) })),
+    );
+    const url = (await listen(app)) + '/jobs';
+    const headers = { Authorization: 'Bearer RECRUITER' };
+    const all = await request.get(url, { headers });
+    expect(all.status()).toBe(200);
+    const { data } = await all.json();
+    expect(data.jobs.map((job: { id: string }) => job.id)).toEqual(
+      [untitled, published, second, first].map((id) => id.toHexString()),
+    );
+    expect(data.jobs[0]).not.toHaveProperty('title');
+    expect(data.pagination).toEqual({ page: 1, limit: 10, total: 4, totalPages: 1 });
+
+    const filtered = url + '?status=DRAFT&search=developer%20%28api%29&limit=1';
+    for (const [page, id, title] of [
+      [1, second, 'Senior Developer (API)'],
+      [2, first, 'Backend Developer (API)'],
+    ] as const) {
+      const response = await request.get(filtered + '&page=' + page, { headers });
+      expect(response.status()).toBe(200);
+      expect((await response.json()).data).toEqual({
+        jobs: [
+          {
+            id: id.toHexString(),
+            title,
+            status: 'DRAFT',
+            createdAt: createdAt.toISOString(),
+            updatedAt: createdAt.toISOString(),
+          },
+        ],
+        pagination: { page, limit: 1, total: 2, totalPages: 2 },
+      });
+    }
+    for (const [query, page, limit, total, totalPages] of [
+      [filtered + '&page=3', 3, 1, 2, 2],
+      [url + '?search=missing', 1, 10, 0, 0],
+    ] as const) {
+      const response = await request.get(query, { headers });
+      expect(response.status()).toBe(200);
+      expect((await response.json()).data).toEqual({
+        jobs: [],
+        pagination: { page, limit, total, totalPages },
+      });
+    }
+    for (const query of [
+      'status=UNKNOWN',
+      'page=0',
+      'limit=101',
+      'page=1&page=2',
+      'recruiterId=' + otherRecruiterId,
+    ]) {
+      expect((await request.get(url + '?' + query, { headers })).status()).toBe(400);
+    }
+    expect((await request.get(url)).status()).toBe(401);
+    for (const [token, status] of [
+      ['invalid', 401],
+      ['CANDIDATE', 403],
+      ['inactive', 403],
+      ['unavailable', 503],
+    ] as const) {
+      const response = await request.get(url, { headers: { Authorization: 'Bearer ' + token } });
+      expect(response.status()).toBe(status);
+    }
+  } finally {
+    if (app) await close(app);
+    await close(identity);
+    await db.dropDatabase();
+    await client.close();
+  }
+});
+
+test('returns 500 when job persistence fails', async ({ request }) => {
   const app = createServer(
     createApp(
       createContainer({
@@ -454,6 +553,9 @@ test('returns 500 when draft persistence fails', async ({ request }) => {
             throw new Error('Persistence failed');
           },
           findOwned: async () => null,
+          listOwned: async () => {
+            throw new Error('Database unavailable');
+          },
           update: async () => null,
         },
       }),
@@ -462,6 +564,7 @@ test('returns 500 when draft persistence fails', async ({ request }) => {
   try {
     const url = await listen(app);
     expect((await request.post(url + '/jobs', { data: {} })).status()).toBe(500);
+    expect((await request.get(url + '/jobs')).status()).toBe(500);
   } finally {
     await close(app);
   }
