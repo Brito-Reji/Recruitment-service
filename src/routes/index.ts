@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import { API_ROUTES } from '../constants/index';
-import type { HealthController } from '../controllers/health.controller';
+import type { IHealthController } from '../controllers/interfaces/health.controller.interface';
 import { createHealthRouter } from './health.routes';
 
-export function createApiRouter(healthController: HealthController): Router {
+export function createApiRouter(healthController: IHealthController): Router {
   const router = Router();
 
   router.use(API_ROUTES.HEALTH, createHealthRouter(healthController));
