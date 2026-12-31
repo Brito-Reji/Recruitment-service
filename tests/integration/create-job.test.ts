@@ -6,7 +6,7 @@ import { MongoClient, ObjectId } from 'mongodb';
 import { createApp } from '../../src/app';
 import { createIdentityClient } from '../../src/clients/identity.client';
 import { createContainer } from '../../src/container';
-import { setupJobs } from '../../src/db/jobs';
+import { JOB_STATUSES, setupJobs } from '../../src/db/jobs';
 import { JobRepository } from '../../src/repositories/job.repository';
 
 async function listen(server: Server): Promise<string> {
@@ -24,16 +24,8 @@ async function close(server: Server): Promise<void> {
   );
 }
 
-test('creates and edits jobs through the API for authorized, valid requests', async ({
-  request,
-}) => {
-  const uri = process.env.TEST_MONGODB_URI;
-  test.skip(!uri, 'Set TEST_MONGODB_URI to run MongoDB integration tests');
-  const client = new MongoClient(uri!);
-  const db = client.db('jobs_test_' + randomUUID());
-  const recruiterId = randomUUID();
-  const otherRecruiterId = randomUUID();
-  const identity = createServer((req, res) => {
+function createIdentityStub(recruiterId: string, otherRecruiterId: string): Server {
+  return createServer((req, res) => {
     if (req.method !== 'GET' || req.url !== '/api/v1/auth/me') {
       res.writeHead(404).end();
       return;
@@ -65,6 +57,18 @@ test('creates and edits jobs through the API for authorized, valid requests', as
       }),
     );
   });
+}
+
+test('creates and edits jobs through the API for authorized, valid requests', async ({
+  request,
+}) => {
+  const uri = process.env.TEST_MONGODB_URI;
+  test.skip(!uri, 'Set TEST_MONGODB_URI to run MongoDB integration tests');
+  const client = new MongoClient(uri!);
+  const db = client.db('jobs_test_' + randomUUID());
+  const recruiterId = randomUUID();
+  const otherRecruiterId = randomUUID();
+  const identity = createIdentityStub(recruiterId, otherRecruiterId);
   let app: Server | undefined;
   try {
     const collection = await setupJobs(db);
@@ -139,6 +143,11 @@ test('creates and edits jobs through the API for authorized, valid requests', as
         createdAt: new Date(draft.createdAt),
         updatedAt: new Date(draft.updatedAt),
       });
+      const details = await request.get(`${url}/${draft.id}`, {
+        headers: { authorization: 'Bearer RECRUITER' },
+      });
+      expect(details.status()).toBe(200);
+      expect((await details.json()).data).toEqual(draft);
     }
     const deniedCredentials = [
       ['', 401],
@@ -332,6 +341,106 @@ test('creates and edits jobs through the API for authorized, valid requests', as
     } finally {
       await client.close();
     }
+  }
+});
+
+test('returns structured job details only to the owning recruiter', async ({ request }) => {
+  const recruiterId = randomUUID();
+  const otherRecruiterId = randomUUID();
+  const now = new Date();
+  const requirements = {
+    title: 'Developer',
+    description: 'Build APIs',
+    responsibilities: ['Write tests'],
+    requiredSkills: ['TypeScript'],
+    preferredSkills: ['MongoDB'],
+    minExperience: 0,
+    maxExperience: 2.5,
+    educationalQualifications: ['BSc'],
+  };
+  const jobs = JOB_STATUSES.map((status) => ({
+    ...(status === 'DRAFT' ? {} : requirements),
+    id: new ObjectId().toHexString(),
+    recruiterId,
+    status,
+    createdAt: now,
+    updatedAt: now,
+  }));
+  const identity = createIdentityStub(recruiterId, otherRecruiterId);
+  let app: Server | undefined;
+  try {
+    let lookups = 0;
+    const identityUrl = await listen(identity);
+    app = createServer(
+      createApp(
+        createContainer({
+          verifyRecruiter: createIdentityClient(identityUrl),
+          jobs: {
+            insert: async () => {
+              throw new Error('Unexpected insert');
+            },
+            findOwned: async (id, owner) => {
+              lookups++;
+              return jobs.find((job) => job.id === id && job.recruiterId === owner) ?? null;
+            },
+            update: async () => {
+              throw new Error('Unexpected update');
+            },
+          },
+        }),
+      ),
+    );
+    const url = `${await listen(app)}/jobs`;
+    const owner = { authorization: 'Bearer RECRUITER' };
+    for (const job of jobs) {
+      const response = await request.get(`${url}/${job.id}`, {
+        headers: { authorization: 'Bearer CANDIDATE' },
+      });
+      expect(response.status()).toBe(403);
+    }
+    const draftId = jobs[0].id;
+    for (const [token, status] of [
+      ['invalid', 401],
+      ['inactive', 403],
+      ['unavailable', 503],
+    ] as const) {
+      const response = await request.get(`${url}/${draftId}`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(response.status()).toBe(status);
+    }
+    expect((await request.get(`${url}/${draftId}`)).status()).toBe(401);
+    expect((await request.get(`${url}/invalid-id`, { headers: owner })).status()).toBe(400);
+    expect(lookups).toBe(0);
+
+    for (const job of jobs) {
+      const response = await request.get(`${url}/${job.id}`, { headers: owner });
+      expect(response.status()).toBe(200);
+      expect(await response.json()).toEqual({
+        success: true,
+        message: 'Job details retrieved successfully',
+        data: {
+          responsibilities: [],
+          requiredSkills: [],
+          preferredSkills: [],
+          educationalQualifications: [],
+          ...job,
+          createdAt: now.toISOString(),
+          updatedAt: now.toISOString(),
+        },
+      });
+    }
+
+    const missing = await request.get(`${url}/${new ObjectId().toHexString()}`, { headers: owner });
+    const unowned = await request.get(`${url}/${draftId}`, {
+      headers: { authorization: 'Bearer other-recruiter' },
+    });
+    expect(missing.status()).toBe(404);
+    expect(unowned.status()).toBe(404);
+    expect(await unowned.json()).toEqual(await missing.json());
+  } finally {
+    if (app) await close(app);
+    await close(identity);
   }
 });
 

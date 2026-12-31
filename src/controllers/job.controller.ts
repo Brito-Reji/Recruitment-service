@@ -11,6 +11,17 @@ export class JobController {
     sendSuccess(res, HTTP_STATUS.CREATED, 'Job draft created successfully', job);
   }
 
+  async getDetails(recruiterId: string, id: string, res: Response): Promise<void> {
+    const job = await this.service.getOwnedJob(recruiterId, id);
+    sendSuccess(res, HTTP_STATUS.OK, 'Job details retrieved successfully', {
+      ...job,
+      responsibilities: job.responsibilities ?? [],
+      requiredSkills: job.requiredSkills ?? [],
+      preferredSkills: job.preferredSkills ?? [],
+      educationalQualifications: job.educationalQualifications ?? [],
+    });
+  }
+
   async update(recruiterId: string, id: string, fields: unknown, res: Response): Promise<void> {
     const job = await this.service.update(recruiterId, id, fields);
     sendSuccess(res, HTTP_STATUS.OK, 'Job updated successfully', job);

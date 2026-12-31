@@ -70,3 +70,11 @@ Educational qualifications are optional. Supply an array of strings or use an em
 On create and when editing skills, the API trims skill names, collapses repeated whitespace, and preserves capitalization and list order. Blank names and case-insensitive duplicates within or across the two groups return `400`. To add, rename, or remove a skill, send the full desired array for that group. Send both arrays in one request to move a skill between groups, for example `{"requiredSkills":["TypeScript"],"preferredSkills":["Node.js","Docker"]}`.
 
 A successful request returns `200` with the updated posting in `data`. Existing applications and their histories stay linked to the same job. Invalid edits return `400`, missing or inaccessible jobs return `404`, and closed jobs or concurrent changes that invalidate the edit snapshot return `409`.
+
+## Get job details
+
+Send `GET /jobs/:jobId` with an Identity recruiter access token. An active recruiter can read their own job at any status. The job ID must be a 24-character hexadecimal MongoDB ObjectId.
+
+A successful request returns `200` with `success`, `message`, and `data`. The `data` object includes `id`, `recruiterId`, `status`, `createdAt`, and `updatedAt`. It returns `responsibilities`, `requiredSkills`, `preferredSkills`, and `educationalQualifications` as separate string arrays. Missing lists default to `[]`. The response includes `title`, `description`, `minExperience`, and `maxExperience` when set.
+
+The API returns `400` for a malformed ID, `401` for missing or invalid credentials, `403` for accounts without active recruiter access, `404` for a missing job or a job owned by another recruiter, and `503` when Identity verification is unavailable.
