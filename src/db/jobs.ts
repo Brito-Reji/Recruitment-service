@@ -1,0 +1,98 @@
+import type { Db } from 'mongodb';
+import { z } from 'zod';
+
+export const JOB_STATUSES = ['DRAFT', 'PUBLISHED', 'UNPUBLISHED', 'CLOSED'] as const;
+
+const list = z.array(z.string()).optional();
+const years = z.number().nonnegative().optional();
+const jobFields = z.strictObject({
+  title: z.string().optional(),
+  description: z.string().optional(),
+  responsibilities: list,
+  requiredSkills: list,
+  preferredSkills: list,
+  minExperience: years,
+  maxExperience: years,
+  educationalQualifications: list,
+});
+
+export type JobFields = z.infer<typeof jobFields>;
+
+export interface Job extends JobFields {
+  recruiterId: string;
+  status: (typeof JOB_STATUSES)[number];
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export function createJobDraft(recruiterId: string, fields: JobFields = {}): Job {
+  const content = jobFields.parse(fields);
+  const now = new Date();
+  return {
+    ...content,
+    responsibilities: content.responsibilities ?? [],
+    requiredSkills: content.requiredSkills ?? [],
+    preferredSkills: content.preferredSkills ?? [],
+    educationalQualifications: content.educationalQualifications ?? [],
+    recruiterId,
+    status: 'DRAFT',
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function jobUpdate(fields: JobFields) {
+  return { $set: jobFields.parse(fields), $currentDate: { updatedAt: true } } as const;
+}
+
+const stringList = { bsonType: 'array', items: { bsonType: 'string' } };
+const experience = { bsonType: 'number', minimum: 0, maximum: Number.MAX_VALUE };
+
+const validator = {
+  $jsonSchema: {
+    bsonType: 'object',
+    additionalProperties: false,
+    required: ['recruiterId', 'status', 'createdAt', 'updatedAt'],
+    properties: {
+      _id: { bsonType: 'objectId' },
+      recruiterId: {
+        bsonType: 'string',
+        pattern: '^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$',
+      },
+      status: { enum: JOB_STATUSES },
+      title: { bsonType: 'string' },
+      description: { bsonType: 'string' },
+      responsibilities: stringList,
+      requiredSkills: stringList,
+      preferredSkills: stringList,
+      minExperience: experience,
+      maxExperience: experience,
+      educationalQualifications: stringList,
+      createdAt: { bsonType: 'date' },
+      updatedAt: { bsonType: 'date' },
+    },
+  },
+  $or: [
+    { minExperience: { $exists: false } },
+    { maxExperience: { $exists: false } },
+    { $expr: { $lte: ['$minExperience', '$maxExperience'] } },
+  ],
+};
+
+export async function setupJobs(db: Db) {
+  const options = { validator, validationLevel: 'strict', validationAction: 'error' } as const;
+  if (await db.listCollections({ name: 'jobs' }).hasNext()) {
+    await db.command({ collMod: 'jobs', ...options });
+  } else {
+    await db.createCollection('jobs', options);
+  }
+
+  const jobs = db.collection<Job>('jobs');
+  await jobs.createIndexes([
+    { key: { recruiterId: 1, createdAt: -1, _id: -1 } },
+    { key: { recruiterId: 1, status: 1, createdAt: -1, _id: -1 } },
+    { key: { status: 1, createdAt: -1, _id: -1 } },
+  ]);
+  await db.collection('applications').createIndex({ jobId: 1 });
+  return jobs;
+}
