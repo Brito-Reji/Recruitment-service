@@ -1,6 +1,33 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
-import { createJobDraft, jobUpdate } from '../../src/db/jobs';
+import { createJobDraft, jobUpdate, validateJobEdit } from '../../src/db/jobs';
+
+it('normalizes skill names and checks edits against the other stored group', () => {
+  const draft = createJobDraft(randomUUID(), {
+    requiredSkills: ['  Machine\t Learning ', 'Java'],
+    preferredSkills: [' JavaScript '],
+  });
+  expect(draft.requiredSkills).toEqual(['Machine Learning', 'Java']);
+  expect(draft.preferredSkills).toEqual(['JavaScript']);
+  expect(() => validateJobEdit(draft, { preferredSkills: [' machine  learning '] })).toThrow(
+    'may only appear once',
+  );
+  expect(() =>
+    validateJobEdit(draft, {
+      requiredSkills: ['Java'],
+      preferredSkills: ['Machine Learning', 'JavaScript'],
+    }),
+  ).not.toThrow();
+});
+
+it.each([
+  { requiredSkills: ['Java', ' java '] },
+  { preferredSkills: ['Machine Learning', 'MACHINE  LEARNING'] },
+  { requiredSkills: ['Java'], preferredSkills: [' JAVA '] },
+  { requiredSkills: ['  '] },
+])('rejects invalid skill groups on create (%j)', (fields) => {
+  expect(() => createJobDraft(randomUUID(), fields)).toThrow();
+});
 
 it('defaults an incomplete job to a timestamped draft', () => {
   const recruiterId = randomUUID();

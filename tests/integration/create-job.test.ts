@@ -66,13 +66,13 @@ test('creates and edits jobs through the API for authorized, valid requests', as
   let app: Server | undefined;
   try {
     const collection = await setupJobs(db);
-    let changeBeforeUpdating = false;
+    let changeBeforeUpdating: object | undefined;
     const jobs = new (class extends JobRepository {
       override async update(...args: Parameters<JobRepository['update']>) {
         if (changeBeforeUpdating) {
           await collection.updateOne(
             { _id: new ObjectId(args[0].id) },
-            { $set: { maxExperience: 1 } },
+            { $set: changeBeforeUpdating },
           );
         }
         return super.update(...args);
@@ -104,7 +104,9 @@ test('creates and edits jobs through the API for authorized, valid requests', as
       },
     ]) {
       const response = await request.post(url, {
-        data,
+        data: data.requiredSkills
+          ? { ...data, requiredSkills: [' TypeScript '], preferredSkills: [' MongoDB '] }
+          : data,
         headers: { authorization: 'Bearer RECRUITER' },
       });
       expect(response.status()).toBe(201);
@@ -148,6 +150,7 @@ test('creates and edits jobs through the API for authorized, valid requests', as
       { minExperience: -1 },
       { title: 123 },
       { requiredSkills: 'JavaScript' },
+      { requiredSkills: ['TypeScript'], preferredSkills: [' typescript '] },
     ]) {
       expect(
         (
@@ -228,10 +231,39 @@ test('creates and edits jobs through the API for authorized, valid requests', as
       error: { details: [{ path: 'maxExperience' }] },
     });
 
-    changeBeforeUpdating = true;
+    changeBeforeUpdating = { maxExperience: 1 };
     expect((await patch({ minExperience: 2 })).status()).toBe(409);
-    changeBeforeUpdating = false;
+    changeBeforeUpdating = undefined;
     expect(await collection.findOne({ _id })).toMatchObject({ minExperience: 1, maxExperience: 1 });
+
+    changeBeforeUpdating = { preferredSkills: ['Redis', 'MongoDB'] };
+    expect((await patch({ requiredSkills: ['TypeScript', 'Redis'] })).status()).toBe(409);
+    changeBeforeUpdating = undefined;
+    const beforeDuplicate = await collection.findOne({ _id });
+    const duplicate = await patch({ requiredSkills: [' redis '] });
+    expect(duplicate.status()).toBe(400);
+    expect(await duplicate.json()).toMatchObject({
+      error: { details: [{ message: expect.stringContaining('may only appear once') }] },
+    });
+    expect(await collection.findOne({ _id })).toEqual(beforeDuplicate);
+
+    const skills = {
+      requiredSkills: ['TypeScript', 'Machine Learning'],
+      preferredSkills: ['Docker', 'Redis'],
+    };
+    const skillEdit = await patch({
+      requiredSkills: [' TypeScript ', 'Machine  Learning'],
+      preferredSkills: [' Docker ', 'Redis'],
+    });
+    expect(skillEdit.status()).toBe(200);
+    expect(await skillEdit.json()).toMatchObject({ data: skills });
+    expect(await collection.findOne({ _id })).toMatchObject(skills);
+
+    const move = {
+      requiredSkills: ['TypeScript'],
+      preferredSkills: ['Docker', 'Machine Learning'],
+    };
+    expect(await (await patch(move)).json()).toMatchObject({ data: move });
 
     await collection.updateOne(
       { _id },

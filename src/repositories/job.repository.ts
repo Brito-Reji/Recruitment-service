@@ -36,6 +36,10 @@ export class JobRepository implements IJobRepository {
       status: current.status,
       minExperience: current.minExperience ?? missing,
       maxExperience: current.maxExperience ?? missing,
+      ...((fields.requiredSkills !== undefined || fields.preferredSkills !== undefined) && {
+        requiredSkills: current.requiredSkills ?? missing,
+        preferredSkills: current.preferredSkills ?? missing,
+      }),
       ...(current.status === 'PUBLISHED' && {
         title: current.title ?? missing,
         description: current.description ?? missing,

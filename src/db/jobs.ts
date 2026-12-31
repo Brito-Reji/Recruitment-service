@@ -4,19 +4,44 @@ import { z } from 'zod';
 export const JOB_STATUSES = ['DRAFT', 'PUBLISHED', 'UNPUBLISHED', 'CLOSED'] as const;
 
 const list = z.array(z.string()).optional();
+const skills = z
+  .array(z.string().transform((skill) => skill.trim().replace(/\s+/g, ' ')))
+  .optional();
 const years = z.number().nonnegative().optional();
 const jobFields = z.strictObject({
   title: z.string().optional(),
   description: z.string().optional(),
   responsibilities: list,
-  requiredSkills: list,
-  preferredSkills: list,
+  requiredSkills: skills,
+  preferredSkills: skills,
   minExperience: years,
   maxExperience: years,
   educationalQualifications: list,
 });
 
 export type JobFields = z.infer<typeof jobFields>;
+
+const skillGroups = jobFields
+  .pick({ requiredSkills: true, preferredSkills: true })
+  .strip()
+  .superRefine((fields, ctx) => {
+    const seen = new Set<string>();
+    for (const group of ['requiredSkills', 'preferredSkills'] as const) {
+      for (const skill of fields[group] ?? []) {
+        const key = skill.toLowerCase();
+        if (!key || seen.has(key)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [group],
+            message: key
+              ? `Skill "${skill}" may only appear once across both skill groups`
+              : 'Skill names cannot be blank',
+          });
+        }
+        seen.add(key);
+      }
+    }
+  });
 
 export interface Job extends JobFields {
   recruiterId: string;
@@ -33,6 +58,7 @@ const draftFields = jobFields.refine(
 
 export function createJobDraft(recruiterId: string, fields: unknown = {}): Job {
   const content = draftFields.parse(fields);
+  skillGroups.parse(content);
   const now = new Date();
   return {
     ...content,
@@ -68,6 +94,9 @@ const publishedFields = z.object({
 
 export function validateJobEdit(job: Job, fields: JobFields): void {
   const content = draftFields.parse({ ...jobFields.strip().parse(job), ...fields });
+  if (fields.requiredSkills !== undefined || fields.preferredSkills !== undefined) {
+    skillGroups.parse(content);
+  }
   if (job.status === 'PUBLISHED') publishedFields.parse(content);
 }
 

@@ -65,4 +65,6 @@ Send `PATCH /jobs/:jobId` with an Identity recruiter access token and at least o
 
 The API validates the resulting experience range, even when only one bound is supplied. A published posting must retain a nonblank title and description, at least one nonblank responsibility, and at least one nonblank required skill. Draft and unpublished postings can be incomplete.
 
+On create and when editing skills, the API trims skill names, collapses repeated whitespace, and preserves capitalization and list order. Blank names and case-insensitive duplicates within or across the two groups return `400`. To add, rename, or remove a skill, send the full desired array for that group. Send both arrays in one request to move a skill between groups, for example `{"requiredSkills":["TypeScript"],"preferredSkills":["Node.js","Docker"]}`.
+
 A successful request returns `200` with the updated posting in `data`. Existing applications and their histories stay linked to the same job. Invalid edits return `400`, missing or inaccessible jobs return `404`, and closed jobs or concurrent changes that invalidate the edit snapshot return `409`.
