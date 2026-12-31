@@ -5,6 +5,7 @@ import type { IJobRepository, SavedJob } from '../repositories/job.repository';
 
 export interface IJobService {
   createDraft(recruiterId: string, fields: unknown): Promise<SavedJob>;
+  getOwnedJob(recruiterId: string, id: string): Promise<SavedJob>;
   update(recruiterId: string, id: string, fields: unknown): Promise<SavedJob>;
 }
 
@@ -15,13 +16,18 @@ export class JobService implements IJobService {
     return this.jobs.insert(createJobDraft(recruiterId, fields));
   }
 
-  async update(recruiterId: string, id: string, fields: unknown): Promise<SavedJob> {
+  async getOwnedJob(recruiterId: string, id: string): Promise<SavedJob> {
     if (!/^[a-f\d]{24}$/i.test(id)) {
       throw AppError.badRequest('Invalid job ID', ERROR_CODES.VALIDATION_ERROR);
     }
-    const patch = jobPatch.parse(fields);
     const current = await this.jobs.findOwned(id, recruiterId);
     if (!current) throw AppError.notFound('Job not found');
+    return current;
+  }
+
+  async update(recruiterId: string, id: string, fields: unknown): Promise<SavedJob> {
+    const current = await this.getOwnedJob(recruiterId, id);
+    const patch = jobPatch.parse(fields);
     if (current.status === 'CLOSED') {
       throw new AppError(
         'Closed jobs cannot be edited',

@@ -57,8 +57,10 @@ test('creates and edits jobs through the API for authorized, valid requests', as
         success: true,
         data: {
           id: token === 'Bearer other-recruiter' ? otherRecruiterId : recruiterId,
-          role: token === 'Bearer other-recruiter' ? 'RECRUITER' : token?.split(' ')[1],
-          status: 'ACTIVE',
+          role: ['Bearer other-recruiter', 'Bearer inactive'].includes(token ?? '')
+            ? 'RECRUITER'
+            : token?.split(' ')[1],
+          status: token === 'Bearer inactive' ? 'UNVERIFIED' : 'ACTIVE',
         },
       }),
     );
@@ -79,14 +81,20 @@ test('creates and edits jobs through the API for authorized, valid requests', as
       }
     })(collection);
     const identityUrl = await listen(identity);
-    app = createServer(
-      createApp(
-        createContainer({
-          jobs,
-          verifyRecruiter: createIdentityClient(identityUrl),
-        }),
-      ),
-    );
+    const container = createContainer({ jobs, verifyRecruiter: createIdentityClient(identityUrl) });
+    const controller = container.jobController;
+    const createDraft = controller.createDraft.bind(controller);
+    const update = controller.update.bind(controller);
+    let controllerCalls = 0;
+    controller.createDraft = (...args) => {
+      controllerCalls++;
+      return createDraft(...args);
+    };
+    controller.update = (...args) => {
+      controllerCalls++;
+      return update(...args);
+    };
+    app = createServer(createApp(container));
     const url = (await listen(app)) + '/jobs';
 
     for (const data of [
@@ -132,17 +140,21 @@ test('creates and edits jobs through the API for authorized, valid requests', as
         updatedAt: new Date(draft.updatedAt),
       });
     }
-    for (const [token, status] of [
+    const deniedCredentials = [
       ['', 401],
       ['invalid', 401],
       ['CANDIDATE', 403],
       ['ADMIN', 403],
       ['suspended', 403],
+      ['inactive', 403],
       ['unavailable', 503],
-    ] as const) {
+    ] as const;
+    const beforeDeniedCreates = controllerCalls;
+    for (const [token, status] of deniedCredentials) {
       const headers = token ? { authorization: 'Bearer ' + token } : undefined;
       expect((await request.post(url, { data: {}, headers })).status()).toBe(status);
     }
+    expect(controllerCalls).toBe(beforeDeniedCreates);
     for (const data of [
       { recruiterId: randomUUID() },
       { status: 'PUBLISHED' },
@@ -219,17 +231,18 @@ test('creates and edits jobs through the API for authorized, valid requests', as
       ).status(),
     ).toBe(200);
 
-    for (const [token, status] of [
-      ['', 401],
-      ['CANDIDATE', 403],
-      ['other-recruiter', 404],
-      ['unavailable', 503],
-    ] as const) {
+    const beforeDeniedEdits = await collection.findOne({ _id });
+    const beforeDeniedCalls = controllerCalls;
+    for (const [token, status] of deniedCredentials) {
       expect((await patch({ title: 'Denied' }, token)).status()).toBe(status);
     }
-    expect(
-      (await patch({ title: 'Missing' }, 'RECRUITER', url + '/' + new ObjectId())).status(),
-    ).toBe(404);
+    expect(controllerCalls).toBe(beforeDeniedCalls);
+    const foreign = await patch({ title: 'Denied' }, 'other-recruiter');
+    const missing = await patch({ title: 'Missing' }, 'RECRUITER', url + '/' + new ObjectId());
+    expect(foreign.status()).toBe(404);
+    expect(missing.status()).toBe(404);
+    expect((await foreign.json()).error).toEqual((await missing.json()).error);
+    expect(await collection.findOne({ _id })).toEqual(beforeDeniedEdits);
     expect((await patch({ title: 'Invalid' }, 'RECRUITER', url + '/malformed')).status()).toBe(400);
     for (const data of [
       {},

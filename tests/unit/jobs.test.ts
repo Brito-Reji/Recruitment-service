@@ -1,11 +1,39 @@
 import { randomUUID } from 'node:crypto';
-import { expect, it } from 'vitest';
+import { ObjectId } from 'mongodb';
+import { expect, it, vi } from 'vitest';
 import {
   createJobDraft,
   jobUpdate,
   validateJobEdit,
   validateJobForPublication,
 } from '../../src/db/jobs';
+import { JobService } from '../../src/services/job.service';
+
+it('loads jobs only within the authenticated recruiter scope', async () => {
+  const recruiterId = randomUUID();
+  const id = new ObjectId().toHexString();
+  const job = { ...createJobDraft(recruiterId), id };
+  const findOwned = vi.fn(async (jobId: string, owner: string) =>
+    jobId === id && owner === recruiterId ? job : null,
+  );
+  const update = vi.fn();
+  const service = new JobService({ insert: vi.fn(), findOwned, update });
+
+  await expect(service.getOwnedJob(recruiterId, 'malformed')).rejects.toMatchObject({
+    statusCode: 400,
+  });
+  expect(findOwned).not.toHaveBeenCalled();
+  await expect(service.getOwnedJob(recruiterId, id)).resolves.toEqual(job);
+  const notFound = { statusCode: 404, message: 'Job not found' };
+  await expect(service.getOwnedJob(recruiterId, new ObjectId().toHexString())).rejects.toMatchObject(
+    notFound,
+  );
+  await expect(service.getOwnedJob(randomUUID(), id)).rejects.toMatchObject(notFound);
+  await expect(service.update(randomUUID(), id, { status: 'PUBLISHED' })).rejects.toMatchObject(
+    notFound,
+  );
+  expect(update).not.toHaveBeenCalled();
+});
 
 it('normalizes skill names and checks edits against the other stored group', () => {
   const draft = createJobDraft(randomUUID(), {
