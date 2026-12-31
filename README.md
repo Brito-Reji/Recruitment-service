@@ -48,3 +48,13 @@ from the editable job document.
 
 To include the MongoDB integration test, set `TEST_MONGODB_URI` to a local test server
 and run `npm test`. The test creates and drops its own randomly named database.
+
+## Create a job draft
+
+Set `MONGODB_URI` to the recruitment database and run `npm run db:setup` before starting the API. Set `IDENTITY_SERVICE_URL` to the origin of the Identity service that provides `GET /api/v1/auth/me`. The local default is `http://localhost:3001`.
+
+Send `POST /jobs` with an Identity access token in the `Authorization: Bearer <access-token>` header. Only active recruiters can create drafts. Identity supplies the owner ID.
+
+Every draft field is optional. The accepted fields are `title`, `description`, `responsibilities`, `requiredSkills`, `preferredSkills`, `minExperience`, `maxExperience`, and `educationalQualifications`. For example, send `{"title":"Backend Developer"}` or `{}`. If both experience bounds are present, the minimum must be less than or equal to the maximum. Both bounds must be nonnegative.
+
+A successful request returns `201` with the saved draft in `data`, including its ID, recruiter ID, `DRAFT` status, and timestamps. Rejected requests return `400` for invalid input, `401` for invalid credentials, `403` for an account without recruiter access, or `503` when Identity verification is unavailable.

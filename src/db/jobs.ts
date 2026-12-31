@@ -25,8 +25,14 @@ export interface Job extends JobFields {
   updatedAt: Date;
 }
 
-export function createJobDraft(recruiterId: string, fields: JobFields = {}): Job {
-  const content = jobFields.parse(fields);
+const draftFields = jobFields.refine(
+  ({ minExperience, maxExperience }) =>
+    minExperience === undefined || maxExperience === undefined || minExperience <= maxExperience,
+  { path: ['maxExperience'], message: 'Must be greater than or equal to minExperience' },
+);
+
+export function createJobDraft(recruiterId: string, fields: unknown = {}): Job {
+  const content = draftFields.parse(fields);
   const now = new Date();
   return {
     ...content,
