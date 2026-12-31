@@ -24,7 +24,7 @@ async function close(server: Server): Promise<void> {
   );
 }
 
-test('creates drafts through the API and persists only authorized, valid requests', async ({
+test('creates and edits jobs through the API for authorized, valid requests', async ({
   request,
 }) => {
   const uri = process.env.TEST_MONGODB_URI;
@@ -32,6 +32,7 @@ test('creates drafts through the API and persists only authorized, valid request
   const client = new MongoClient(uri!);
   const db = client.db('jobs_test_' + randomUUID());
   const recruiterId = randomUUID();
+  const otherRecruiterId = randomUUID();
   const identity = createServer((req, res) => {
     if (req.method !== 'GET' || req.url !== '/api/v1/auth/me') {
       res.writeHead(404).end();
@@ -54,18 +55,34 @@ test('creates drafts through the API and persists only authorized, valid request
     res.end(
       JSON.stringify({
         success: true,
-        data: { id: recruiterId, role: token?.split(' ')[1], status: 'ACTIVE' },
+        data: {
+          id: token === 'Bearer other-recruiter' ? otherRecruiterId : recruiterId,
+          role: token === 'Bearer other-recruiter' ? 'RECRUITER' : token?.split(' ')[1],
+          status: 'ACTIVE',
+        },
       }),
     );
   });
   let app: Server | undefined;
   try {
     const collection = await setupJobs(db);
+    let changeBeforeUpdating = false;
+    const jobs = new (class extends JobRepository {
+      override async update(...args: Parameters<JobRepository['update']>) {
+        if (changeBeforeUpdating) {
+          await collection.updateOne(
+            { _id: new ObjectId(args[0].id) },
+            { $set: { maxExperience: 1 } },
+          );
+        }
+        return super.update(...args);
+      }
+    })(collection);
     const identityUrl = await listen(identity);
     app = createServer(
       createApp(
         createContainer({
-          jobs: new JobRepository(collection),
+          jobs,
           verifyRecruiter: createIdentityClient(identityUrl),
         }),
       ),
@@ -144,6 +161,102 @@ test('creates drafts through the API and persists only authorized, valid request
     });
     expect(textResponse.status()).toBe(400);
     expect(await collection.countDocuments()).toBe(3);
+
+    const original = (await collection.findOne({ minExperience: 1 }))!;
+    const jobUrl = url + '/' + original._id.toHexString();
+    const applications = db.collection('applications');
+    const { insertedId } = await applications.insertOne({
+      jobId: original._id,
+      candidateId: randomUUID(),
+      history: [{ status: 'SUBMITTED', at: new Date() }],
+    });
+    const application = await applications.findOne({ _id: insertedId });
+    const patch = (data: object, token = 'RECRUITER', target = jobUrl) =>
+      request.patch(target, {
+        data,
+        headers: token ? { authorization: 'Bearer ' + token } : undefined,
+      });
+
+    const response = await patch({ title: 'Senior Developer' });
+    expect(response.status()).toBe(200);
+    const { _id, ...originalFields } = original;
+    const { data: updated } = await response.json();
+    expect(updated).toEqual({
+      ...originalFields,
+      id: _id.toHexString(),
+      title: 'Senior Developer',
+      createdAt: original.createdAt.toISOString(),
+      updatedAt: expect.any(String),
+    });
+    expect(await collection.findOne({ _id })).toEqual({
+      ...original,
+      title: 'Senior Developer',
+      updatedAt: new Date(updated.updatedAt),
+    });
+    expect(await applications.findOne({ _id: insertedId })).toEqual(application);
+
+    const incomplete = (await collection.findOne({ title: { $exists: false } }))!;
+    expect(
+      (
+        await patch({ description: 'Work in progress' }, 'RECRUITER', url + '/' + incomplete._id)
+      ).status(),
+    ).toBe(200);
+
+    for (const [token, status] of [
+      ['', 401],
+      ['CANDIDATE', 403],
+      ['other-recruiter', 404],
+      ['unavailable', 503],
+    ] as const) {
+      expect((await patch({ title: 'Denied' }, token)).status()).toBe(status);
+    }
+    expect(
+      (await patch({ title: 'Missing' }, 'RECRUITER', url + '/' + new ObjectId())).status(),
+    ).toBe(404);
+    expect((await patch({ title: 'Invalid' }, 'RECRUITER', url + '/malformed')).status()).toBe(400);
+    for (const data of [
+      {},
+      { status: 'PUBLISHED' },
+      { recruiterId: otherRecruiterId },
+      { title: null },
+    ]) {
+      expect((await patch(data)).status()).toBe(400);
+    }
+    const invalidRange = await patch({ minExperience: 4 });
+    expect(invalidRange.status()).toBe(400);
+    expect(await invalidRange.json()).toMatchObject({
+      error: { details: [{ path: 'maxExperience' }] },
+    });
+
+    changeBeforeUpdating = true;
+    expect((await patch({ minExperience: 2 })).status()).toBe(409);
+    changeBeforeUpdating = false;
+    expect(await collection.findOne({ _id })).toMatchObject({ minExperience: 1, maxExperience: 1 });
+
+    await collection.updateOne(
+      { _id },
+      { $set: { status: 'PUBLISHED' }, $unset: { minExperience: '', maxExperience: '' } },
+    );
+    for (const [field, value] of [
+      ['title', ' '],
+      ['description', ''],
+      ['responsibilities', []],
+      ['requiredSkills', [' ']],
+    ] as const) {
+      const invalid = await patch({ [field]: value });
+      expect(invalid.status()).toBe(400);
+      expect(await invalid.json()).toMatchObject({ error: { details: [{ path: field }] } });
+    }
+    const cleared = await patch({ preferredSkills: [], educationalQualifications: [] });
+    expect(cleared.status()).toBe(200);
+    expect(await cleared.json()).toMatchObject({
+      data: { status: 'PUBLISHED', preferredSkills: [], educationalQualifications: [] },
+    });
+    await collection.updateOne({ _id }, { $set: { status: 'UNPUBLISHED' } });
+    expect((await patch({ requiredSkills: [] })).status()).toBe(200);
+    await collection.updateOne({ _id }, { $set: { status: 'CLOSED' } });
+    expect((await patch({ title: 'Closed edit' })).status()).toBe(409);
+    expect(await applications.findOne({ _id: insertedId })).toEqual(application);
   } finally {
     if (app) await close(app);
     await close(identity);
@@ -164,6 +277,8 @@ test('returns 500 when draft persistence fails', async ({ request }) => {
           insert: async () => {
             throw new Error('Persistence failed');
           },
+          findOwned: async () => null,
+          update: async () => null,
         },
       }),
     ),

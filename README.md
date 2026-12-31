@@ -58,3 +58,11 @@ Send `POST /jobs` with an Identity access token in the `Authorization: Bearer <a
 Every draft field is optional. The accepted fields are `title`, `description`, `responsibilities`, `requiredSkills`, `preferredSkills`, `minExperience`, `maxExperience`, and `educationalQualifications`. For example, send `{"title":"Backend Developer"}` or `{}`. If both experience bounds are present, the minimum must be less than or equal to the maximum. Both bounds must be nonnegative.
 
 A successful request returns `201` with the saved draft in `data`, including its ID, recruiter ID, `DRAFT` status, and timestamps. Rejected requests return `400` for invalid input, `401` for invalid credentials, `403` for an account without recruiter access, or `503` when Identity verification is unavailable.
+
+## Update a job posting
+
+Send `PATCH /jobs/:jobId` with an Identity recruiter access token and at least one of the draft fields listed above. Only the owner can edit a posting. Omitted fields keep their values. A supplied list replaces the existing list, and an empty list clears it.
+
+The API validates the resulting experience range, even when only one bound is supplied. A published posting must retain a nonblank title and description, at least one nonblank responsibility, and at least one nonblank required skill. Draft and unpublished postings can be incomplete.
+
+A successful request returns `200` with the updated posting in `data`. Existing applications and their histories stay linked to the same job. Invalid edits return `400`, missing or inaccessible jobs return `404`, and closed jobs or concurrent changes that invalidate the edit snapshot return `409`.

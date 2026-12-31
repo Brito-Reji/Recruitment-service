@@ -11,5 +11,9 @@ export function createJobRouter(
     const recruiterId = await verifyRecruiter(req.get('authorization'));
     await controller.createDraft(recruiterId, req.body ?? null, res);
   });
+  router.patch('/:jobId', async (req, res) => {
+    const recruiterId = await verifyRecruiter(req.get('authorization'));
+    await controller.update(recruiterId, req.params.jobId, req.body ?? null, res);
+  });
   return router;
 }

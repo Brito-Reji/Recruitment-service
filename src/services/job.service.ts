@@ -1,8 +1,11 @@
-import { createJobDraft } from '../db/jobs';
+import { ERROR_CODES, HTTP_STATUS } from '../constants/index';
+import { createJobDraft, jobPatch, validateJobEdit } from '../db/jobs';
+import { AppError } from '../errors/app.error';
 import type { IJobRepository, SavedJob } from '../repositories/job.repository';
 
 export interface IJobService {
   createDraft(recruiterId: string, fields: unknown): Promise<SavedJob>;
+  update(recruiterId: string, id: string, fields: unknown): Promise<SavedJob>;
 }
 
 export class JobService implements IJobService {
@@ -10,5 +13,31 @@ export class JobService implements IJobService {
 
   async createDraft(recruiterId: string, fields: unknown): Promise<SavedJob> {
     return this.jobs.insert(createJobDraft(recruiterId, fields));
+  }
+
+  async update(recruiterId: string, id: string, fields: unknown): Promise<SavedJob> {
+    if (!/^[a-f\d]{24}$/i.test(id)) {
+      throw AppError.badRequest('Invalid job ID', ERROR_CODES.VALIDATION_ERROR);
+    }
+    const patch = jobPatch.parse(fields);
+    const current = await this.jobs.findOwned(id, recruiterId);
+    if (!current) throw AppError.notFound('Job not found');
+    if (current.status === 'CLOSED') {
+      throw new AppError(
+        'Closed jobs cannot be edited',
+        HTTP_STATUS.CONFLICT,
+        ERROR_CODES.CONFLICT,
+      );
+    }
+    validateJobEdit(current, patch);
+    const updated = await this.jobs.update(current, patch);
+    if (!updated) {
+      throw new AppError(
+        'Job changed. Retry the update.',
+        HTTP_STATUS.CONFLICT,
+        ERROR_CODES.CONFLICT,
+      );
+    }
+    return updated;
   }
 }

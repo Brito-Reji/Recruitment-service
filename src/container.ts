@@ -31,6 +31,12 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
       async insert() {
         throw AppError.internal('Job storage is unconfigured');
       },
+      async findOwned() {
+        throw AppError.internal('Job storage is unconfigured');
+      },
+      async update() {
+        throw AppError.internal('Job storage is unconfigured');
+      },
     },
   );
 

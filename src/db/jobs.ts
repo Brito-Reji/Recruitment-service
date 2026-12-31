@@ -51,6 +51,26 @@ export function jobUpdate(fields: JobFields) {
   return { $set: jobFields.parse(fields), $currentDate: { updatedAt: true } } as const;
 }
 
+export const jobPatch = jobFields.refine((fields) => Object.keys(fields).length > 0, {
+  message: 'Supply at least one job field to update',
+});
+
+const nonblank = z.string().trim().min(1);
+const substantiveList = z.array(z.string()).refine((items) => items.some((item) => item.trim()), {
+  message: 'Supply at least one nonblank entry',
+});
+const publishedFields = z.object({
+  title: nonblank,
+  description: nonblank,
+  responsibilities: substantiveList,
+  requiredSkills: substantiveList,
+});
+
+export function validateJobEdit(job: Job, fields: JobFields): void {
+  const content = draftFields.parse({ ...jobFields.strip().parse(job), ...fields });
+  if (job.status === 'PUBLISHED') publishedFields.parse(content);
+}
+
 const stringList = { bsonType: 'array', items: { bsonType: 'string' } };
 const experience = { bsonType: 'number', minimum: 0, maximum: Number.MAX_VALUE };
 

@@ -10,4 +10,9 @@ export class JobController {
     const job = await this.service.createDraft(recruiterId, fields);
     sendSuccess(res, HTTP_STATUS.CREATED, 'Job draft created successfully', job);
   }
+
+  async update(recruiterId: string, id: string, fields: unknown, res: Response): Promise<void> {
+    const job = await this.service.update(recruiterId, id, fields);
+    sendSuccess(res, HTTP_STATUS.OK, 'Job updated successfully', job);
+  }
 }
