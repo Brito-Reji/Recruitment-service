@@ -158,6 +158,20 @@ test('creates and edits jobs through the API for authorized, valid requests', as
         ).status(),
       ).toBe(400);
     }
+    for (const [data, path] of [
+      [{ educationalQualifications: [' '] }, 'educationalQualifications.0'],
+      [{ minExperience: 3, maxExperience: 1 }, 'maxExperience'],
+      [{ status: 'PUBLISHED' }, 'status'],
+    ] as const) {
+      const invalid = await request.post(url, {
+        data,
+        headers: { authorization: 'Bearer RECRUITER' },
+      });
+      expect(invalid.status()).toBe(400);
+      expect(await invalid.json()).toMatchObject({
+        error: { code: 'VALIDATION_ERROR', details: [{ path, message: expect.any(String) }] },
+      });
+    }
     const textResponse = await request.post(url, {
       data: 'unparsed text',
       headers: { authorization: 'Bearer RECRUITER', 'content-type': 'text/plain' },
@@ -229,6 +243,14 @@ test('creates and edits jobs through the API for authorized, valid requests', as
     expect(invalidRange.status()).toBe(400);
     expect(await invalidRange.json()).toMatchObject({
       error: { details: [{ path: 'maxExperience' }] },
+    });
+    const invalidQualification = await patch({ educationalQualifications: [' '] });
+    expect(invalidQualification.status()).toBe(400);
+    expect(await invalidQualification.json()).toMatchObject({
+      error: { details: [{ path: 'educationalQualifications.0' }] },
+    });
+    expect(await collection.findOne({ _id })).toMatchObject({
+      educationalQualifications: ['BSc'],
     });
 
     changeBeforeUpdating = { maxExperience: 1 };

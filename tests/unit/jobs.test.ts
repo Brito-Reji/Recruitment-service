@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
-import { createJobDraft, jobUpdate, validateJobEdit } from '../../src/db/jobs';
+import {
+  createJobDraft,
+  jobUpdate,
+  validateJobEdit,
+  validateJobForPublication,
+} from '../../src/db/jobs';
 
 it('normalizes skill names and checks edits against the other stored group', () => {
   const draft = createJobDraft(randomUUID(), {
@@ -48,4 +53,69 @@ it('rejects ownership and lifecycle fields in job content', () => {
   const fields = { title: 'Developer', recruiterId: randomUUID(), status: 'PUBLISHED' };
   expect(() => createJobDraft(randomUUID(), fields)).toThrow();
   expect(() => jobUpdate(fields)).toThrow();
+});
+
+it.each([
+  [{ title: 42 }, ['title']],
+  [{ responsibilities: 'Build APIs' }, ['responsibilities']],
+  [{ minExperience: '2' }, ['minExperience']],
+  [{ minExperience: -1 }, ['minExperience']],
+  [{ maxExperience: -1 }, ['maxExperience']],
+  [{ minExperience: 3, maxExperience: 2 }, ['maxExperience']],
+  [{ educationalQualifications: 'BSc' }, ['educationalQualifications']],
+  [{ educationalQualifications: ['  '] }, ['educationalQualifications', 0]],
+  [{ educationalQualifications: [42] }, ['educationalQualifications', 0]],
+] as const)('rejects invalid draft content %j with a field path', (fields, path) => {
+  expect(() => createJobDraft(randomUUID(), fields)).toThrow(
+    expect.objectContaining({ issues: [expect.objectContaining({ path })] }),
+  );
+});
+
+it.each([{ minExperience: 0 }, { maxExperience: 1.5 }, { minExperience: 1.5, maxExperience: 1.5 }])(
+  'accepts valid experience bounds %j',
+  (fields) => {
+    expect(createJobDraft(randomUUID(), fields)).toMatchObject(fields);
+  },
+);
+
+it('trims submitted qualifications and allows clearing them', () => {
+  expect(createJobDraft(randomUUID(), { educationalQualifications: ['  BSc  '] })).toMatchObject({
+    educationalQualifications: ['BSc'],
+  });
+  expect(jobUpdate({ educationalQualifications: [] }).$set).toEqual({
+    educationalQualifications: [],
+  });
+});
+
+it('requires complete content only for publication and published edits', () => {
+  const draft = createJobDraft(randomUUID());
+  expect(() => validateJobEdit(draft, { title: 'Developer' })).not.toThrow();
+  expect(() => validateJobForPublication(draft)).toThrow(
+    expect.objectContaining({
+      issues: ['title', 'description', 'responsibilities', 'requiredSkills'].map((field) =>
+        expect.objectContaining({ path: [field] }),
+      ),
+    }),
+  );
+  const complete = {
+    ...draft,
+    title: 'Developer',
+    description: 'Build APIs',
+    responsibilities: ['Maintain integrations'],
+    requiredSkills: ['TypeScript'],
+  };
+  expect(() => validateJobForPublication(complete)).not.toThrow();
+  expect(() => validateJobEdit({ ...complete, status: 'PUBLISHED' }, { title: ' ' })).toThrow();
+});
+
+it('allows unrelated edits to legacy qualifications and validates them before publication', () => {
+  const draft = { ...createJobDraft(randomUUID()), educationalQualifications: [' '] };
+  expect(() => validateJobEdit(draft, { title: 'Developer' })).not.toThrow();
+  expect(() => validateJobForPublication(draft)).toThrow(
+    expect.objectContaining({
+      issues: expect.arrayContaining([
+        expect.objectContaining({ path: ['educationalQualifications', 0] }),
+      ]),
+    }),
+  );
 });

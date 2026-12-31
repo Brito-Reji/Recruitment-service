@@ -16,7 +16,9 @@ const jobFields = z.strictObject({
   preferredSkills: skills,
   minExperience: years,
   maxExperience: years,
-  educationalQualifications: list,
+  educationalQualifications: z
+    .array(z.string().trim().min(1, 'Educational qualification cannot be blank'))
+    .optional(),
 });
 
 export type JobFields = z.infer<typeof jobFields>;
@@ -81,7 +83,10 @@ export const jobPatch = jobFields.refine((fields) => Object.keys(fields).length 
   message: 'Supply at least one job field to update',
 });
 
-const nonblank = z.string().trim().min(1);
+const nonblank = z
+  .string({ error: 'Supply a nonblank value' })
+  .trim()
+  .min(1, 'Supply a nonblank value');
 const substantiveList = z.array(z.string()).refine((items) => items.some((item) => item.trim()), {
   message: 'Supply at least one nonblank entry',
 });
@@ -92,12 +97,27 @@ const publishedFields = z.object({
   requiredSkills: substantiveList,
 });
 
+export function validateJobForPublication(job: JobFields): void {
+  const content = draftFields.strip().parse(job);
+  skillGroups.parse(content);
+  publishedFields.parse(content);
+}
+
 export function validateJobEdit(job: Job, fields: JobFields): void {
-  const content = draftFields.parse({ ...jobFields.strip().parse(job), ...fields });
+  const merged = {
+    ...job,
+    ...fields,
+    // Allow unrelated edits to jobs saved before blank qualifications were rejected.
+    educationalQualifications: fields.educationalQualifications,
+  };
+  if (job.status === 'PUBLISHED') {
+    validateJobForPublication(merged);
+    return;
+  }
+  const content = draftFields.strip().parse(merged);
   if (fields.requiredSkills !== undefined || fields.preferredSkills !== undefined) {
     skillGroups.parse(content);
   }
-  if (job.status === 'PUBLISHED') publishedFields.parse(content);
 }
 
 const stringList = { bsonType: 'array', items: { bsonType: 'string' } };
